@@ -7,6 +7,8 @@ no nebula, no noise, on a black background. Use it as an overlay, a mask, or jus
 many satellites crossed your integration.
 
 **[⬇ Download the latest Windows release](../../releases/latest)**: a single `.exe`, nothing to install.
+**[📖 How-to guide](https://naveenravindar.github.io/satellite-rejection-overlay/)**: step-by-step, with examples
+and how to overlay the trails on your image in Photoshop.
 
 ## What it takes
 

@@ -12,6 +12,7 @@ reference/
 prototype/
 Orion30-rejected.png
 assets/icon_preview.png
+local/
 
 # data and results
 *.fit
