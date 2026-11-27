@@ -458,6 +458,23 @@ class MainWindow(QtWidgets.QMainWindow):
         super().closeEvent(e)
 
 
+def apply_theme(app):
+    """Dark Fusion theme."""
+    app.setStyle('Fusion')
+    pal = QtGui.QPalette()
+    for role, col in [(QtGui.QPalette.Window, (37, 37, 38)), (QtGui.QPalette.WindowText, (220, 220, 220)),
+                      (QtGui.QPalette.Base, (28, 28, 28)), (QtGui.QPalette.AlternateBase, (40, 40, 42)),
+                      (QtGui.QPalette.Text, (220, 220, 220)), (QtGui.QPalette.Button, (50, 50, 52)),
+                      (QtGui.QPalette.ButtonText, (220, 220, 220)), (QtGui.QPalette.Highlight, (64, 120, 200)),
+                      (QtGui.QPalette.HighlightedText, (255, 255, 255)), (QtGui.QPalette.ToolTipBase, (50, 50, 52)),
+                      (QtGui.QPalette.ToolTipText, (220, 220, 220)), (QtGui.QPalette.PlaceholderText, (130, 130, 130))]:
+        pal.setColor(role, QtGui.QColor(*col))
+    pal.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.Text, QtGui.QColor(110, 110, 110))
+    pal.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.ButtonText, QtGui.QColor(110, 110, 110))
+    pal.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.WindowText, QtGui.QColor(110, 110, 110))
+    app.setPalette(pal)
+
+
 def main(argv=None):
     argv = sys.argv if argv is None else argv
     QtWidgets.QApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -477,18 +494,7 @@ def main(argv=None):
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('SatelliteRejectionOverlay')
         except Exception:  # noqa: BLE001
             pass
-    pal = QtGui.QPalette()
-    for role, col in [(QtGui.QPalette.Window, (37, 37, 38)), (QtGui.QPalette.WindowText, (220, 220, 220)),
-                      (QtGui.QPalette.Base, (28, 28, 28)), (QtGui.QPalette.AlternateBase, (40, 40, 42)),
-                      (QtGui.QPalette.Text, (220, 220, 220)), (QtGui.QPalette.Button, (50, 50, 52)),
-                      (QtGui.QPalette.ButtonText, (220, 220, 220)), (QtGui.QPalette.Highlight, (64, 120, 200)),
-                      (QtGui.QPalette.HighlightedText, (255, 255, 255)), (QtGui.QPalette.ToolTipBase, (50, 50, 52)),
-                      (QtGui.QPalette.ToolTipText, (220, 220, 220)), (QtGui.QPalette.PlaceholderText, (130, 130, 130))]:
-        pal.setColor(role, QtGui.QColor(*col))
-    pal.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.Text, QtGui.QColor(110, 110, 110))
-    pal.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.ButtonText, QtGui.QColor(110, 110, 110))
-    pal.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.WindowText, QtGui.QColor(110, 110, 110))
-    app.setPalette(pal)
+    apply_theme(app)
     files = [a for a in argv[1:] if os.path.exists(a)]
     w = MainWindow(files)
     w.show()
