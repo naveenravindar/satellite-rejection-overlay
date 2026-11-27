@@ -1,0 +1,21 @@
+# build output (the exe is published on the Releases page, not committed)
+dist/
+dist_*/
+build/
+*.spec
+__pycache__/
+*.pyc
+
+# local-only material (personal data / full working notes)
+CLAUDE.md
+reference/
+prototype/
+Orion30-rejected.png
+assets/icon_preview.png
+
+# data and results
+*.fit
+*.fits
+*.fts
+*.xisf
+trails_overlay.*
