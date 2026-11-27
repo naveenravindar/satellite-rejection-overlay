@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -87,7 +87,7 @@
 
 <nav><div class="wrap">
   <a href="#what">What it does</a><a href="#start">Quick start</a><a href="#inputs">Getting the input</a>
-  <a href="#options">Options</a><a href="#overlay">Overlay in Photoshop</a><a href="#tips">Tips &amp; troubleshooting</a><a href="#cli">Command line</a>
+  <a href="#options">Options</a><a href="#addimage">Add to your image</a><a href="#autostretch">Autostretch</a><a href="#overlay">In Photoshop</a><a href="#tips">Tips &amp; troubleshooting</a><a href="#cli">Command line</a>
 </div></nav>
 
 <main class="wrap">
@@ -116,6 +116,8 @@
     <li>Pick how to <b>combine</b> them and the <b>output</b> format (see <a href="#options">Options</a>).</li>
     <li>Click <b>Run</b> and choose where to save. Each 6248×4176 map takes about 15–40 s.
       The result appears in the preview: scroll to zoom, drag to pan, double-click to fit.</li>
+    <li>Click <b>Add to image →</b> to put the trails onto your finished picture. See
+      <a href="#addimage">Add the trails to your image</a>.</li>
   </ol>
   <figure><img src="img/app.png" alt="The Satellite Rejection Overlay window with three masters loaded and the extracted trails in the preview">
     <figcaption>Three M42 masters loaded, combined with Sum, and the finished overlay in the preview.</figcaption></figure>
@@ -147,7 +149,7 @@
     <tr><th style="width:30%">Setting</th><th>What it does</th></tr>
     <tr><td><b>Combine: Max</b></td><td>Keeps the brightest trail at each pixel. Clean even where trails cross.</td></tr>
     <tr><td><b>Combine: Sum</b></td><td>Adds all trails together. Crossings get small bright dots, like a real long exposure.</td></tr>
-    <tr><td><b>16-bit PNG (stretched)</b></td><td>Ready to view and blend: bright trails stay bright, faint ones are visible but subdued. <b>Use this for the Photoshop overlay.</b></td></tr>
+    <tr><td><b>16-bit PNG (stretched)</b></td><td>Ready to view and blend: bright trails stay bright, faint ones are visible but subdued. <b>Use this for the Photoshop overlay.</b> Step 2 also saves 16-bit PNG (colour) or 16-bit TIFF.</td></tr>
     <tr><td><b>16-bit TIFF (linear)</b></td><td>Same trails, no tone curve, for your own processing or as a mask.</td></tr>
     <tr><td><b>Advanced → Detection threshold</b></td><td>Default 3. Lower finds fainter trails but risks false ones; higher is stricter.</td></tr>
     <tr><td><b>Advanced → Minimum trail length</b></td><td>Shortest trail kept (default 300 px).</td></tr>
@@ -155,10 +157,56 @@
   </table>
 </section>
 
+<section id="addimage">
+  <h2>Add the trails to your image (built in)</h2>
+  <p>Tab <b>2 · Add to image</b> does the whole blend for you: a <b>linear add</b> (the same as Photoshop's
+    <i>Linear Dodge (Add)</i>), lined up automatically, with a live preview.</p>
+  <ol class="steps">
+    <li>Click <b>Add to image →</b> after a run (or open the tab). The trails from step 1 are already loaded.
+      You can also load a saved overlay file.</li>
+    <li>Drop in your <b>finished image</b>: TIFF, PNG, JPG, XISF or FITS. No finished image yet?
+      Click <b>Use autostretched masters</b> (see <a href="#autostretch">below</a>).</li>
+    <li>Check the <b>Alignment</b> line. It tells you how the trails were placed (see the table).</li>
+    <li>Set the <b>Opacity</b> and <b>Trail colour</b>, tick <i>Hide trails</i> to compare, then
+      <b>Save image with trails</b> as <b>16-bit TIFF</b>, <b>16-bit PNG</b> or JPG. Your original is never
+      overwritten, and its colour profile is kept.</li>
+  </ol>
+  <figure><img src="img/app_overlay.jpg" alt="The Add to image tab: a plate-solved, cropped, rotated and mirrored finished image with the trails placed automatically">
+    <figcaption>A cropped, rotated, mirrored and resized finished image. Because both files carry a plate
+      solution, the trails are placed exactly with no manual work.</figcaption></figure>
+  <table>
+    <tr><th style="width:30%">What your files have</th><th>How the trails are placed</th></tr>
+    <tr><td><b>✔ Plate solution in both</b></td><td>Exact placement, even after cropping, rotating, mirroring or resizing.
+      Masters from WBPP that were plate-solved carry one, and so does a finished image saved as <b>XISF</b> from PixInsight
+      (PixInsight updates the solution when you crop or rotate). The trails overlay stores the stack's solution for you.</td></tr>
+    <tr><td><b>◐ Pixel scale in both</b></td><td>Rescaled (e.g. for a 2× drizzle) and centred. The scale comes from pixel size and focal length (XPIXSZ / FOCALLEN).</td></tr>
+    <tr><td><b>◯ No metadata</b> (e.g. a TIFF or JPG export)</td><td>Same scale, with the centres matched. Perfect for an uncropped
+      or centred-crop export. Otherwise use the controls below.</td></tr>
+  </table>
+  <h3>Manual alignment</h3>
+  <ul>
+    <li><b>Image was</b> rotated 90° / 180° / 90° counter-clockwise, and <b>Mirrored ↔ / ↕</b>: set these if you turned or flipped
+      the image during processing. Rotation is applied first, then mirroring.</li>
+    <li><b>Advanced</b>: <b>X / Y offset</b> in pixels (e.g. for an off-centre crop), <b>Fine rotation</b>, <b>Scale %</b>, and the
+      alignment method if you want to override the automatic choice. The preview updates live.</li>
+  </ul>
+  <div class="note">Tip: to get exact automatic placement, save your finished image as <b>XISF</b> from PixInsight after a
+    plate solve (<i>Script → Image Analysis → ImageSolver</i>). You can always export a TIFF afterwards for posting.</div>
+
+  <h3 id="autostretch">No finished image? Use the autostretched masters</h3>
+  <p>If step 1 ran on <b>masters</b>, click <b>Use autostretched masters</b>. The app builds a quick auto-stretched
+    image from the masters' integrated images and puts the trails on it, so you can see the satellites over
+    your target straight away. It takes a few seconds. R, G and B masters become a colour image, Ha/OIII/SII become
+    SHO (or HOO), and anything else is shown in mono. Placement is exact because it's the same stack. This is a
+    quick-look stretch, not a processed image: for your final picture, use your own processed image instead.</p>
+  <figure><img src="img/app_autostretch.jpg" alt="The Add to image tab using an autostretched RGB image built from the three M42 masters, with the trails added">
+    <figcaption>Three M42 masters (R, G, B) auto-stretched into a colour image, with the trails from step 1 added.</figcaption></figure>
+</section>
+
 <section id="overlay">
-  <h2>Overlay the trails on your image in Photoshop</h2>
-  <p>The overlay is white trails on pure black, so Photoshop's <b>Linear Dodge (Add)</b> blend mode simply
-    adds the trails on top. The black background changes nothing and the trails glow over your image.</p>
+  <h2>Or overlay the trails in Photoshop</h2>
+  <p>Prefer to do it by hand? The overlay is white trails on pure black, so Photoshop's <b>Linear Dodge (Add)</b>
+    blend mode simply adds the trails on top. The black background changes nothing and the trails glow over your image.</p>
   <ol class="steps">
     <li>Open your <b>processed image</b>. It must have the same geometry as the masters: not cropped, rotated or resized.
       If you cropped it, crop the overlay the same way first. Working in 16-bit is best.</li>
@@ -194,7 +242,8 @@
     <tr><td>“no embedded high-rejection map found”</td><td>That master was integrated without rejection maps. Re-integrate with rejection maps enabled, or untick <i>Inputs are masters</i> and load the rejection map file.</td></tr>
     <tr><td>Trails from one filter look dimmer</td><td>Expected. A trail's value in a rejection map is 1 ÷ (number of frames), so a stack with more frames gives fainter trails.</td></tr>
     <tr><td>A faint trail is missing</td><td>Open <b>Advanced</b> and lower the detection threshold (e.g. 2.5). Very short trails can also be kept by lowering the minimum length.</td></tr>
-    <tr><td>Overlay doesn't line up in Photoshop</td><td>Your final image was cropped, rotated or resized after integration. Apply the same crop to the overlay first.</td></tr>
+    <tr><td>Trails don't line up in step 2</td><td>Your image has no plate solution and was cropped off-centre, rotated or resized. Set <i>Image was</i> / <i>Mirrored</i>, then use <i>Advanced</i> offsets and scale. Or save the finished image as a plate-solved XISF for exact placement.</td></tr>
+    <tr><td>Overlay doesn't line up in Photoshop</td><td>Your final image was cropped, rotated or resized after integration. Apply the same crop to the overlay first, or use step 2, which handles it for you.</td></tr>
   </table>
 </section>
 

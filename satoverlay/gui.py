@@ -6,7 +6,8 @@ import traceback
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import __version__, imageio, pipeline, detect
+from . import __version__, imageio, pipeline, detect, compose, stretch
+from . import geometry as G
 
 APP_NAME = 'Satellite Rejection Overlay'
 
@@ -15,7 +16,7 @@ APP_NAME = 'Satellite Rejection Overlay'
 class Worker(QtCore.QObject):
     progress = QtCore.Signal(float, str)
     log = QtCore.Signal(str)
-    done = QtCore.Signal(object, str)        # finished image (float32 0..1), output path
+    done = QtCore.Signal(object, str, object)   # finished image (float32 0..1), output path, stack geometry
     failed = QtCore.Signal(str)
     cancelled = QtCore.Signal()
 
@@ -32,12 +33,12 @@ class Worker(QtCore.QObject):
     @QtCore.Slot()
     def run(self):
         try:
-            res, _ = pipeline.run(self.files, self.out_path, self.fmt, params=self.params,
+            res, _, geo = pipeline.run(self.files, self.out_path, self.fmt, params=self.params,
                                   combine=self.combine, masters=self.masters,
                                   progress=lambda f, m: self.progress.emit(f, m),
                                   cancel=lambda: self._cancel,
                                   log=lambda m: self.log.emit(m))
-            self.done.emit(res, self.out_path)
+            self.done.emit(res, self.out_path, geo)
         except detect.Cancelled:
             self.cancelled.emit()
         except Exception as e:  # noqa: BLE001  (shown to the user)
@@ -132,18 +133,25 @@ class Preview(QtWidgets.QGraphicsView):
     @staticmethod
     def _to_pixmap(a01):
         u8 = np.ascontiguousarray((np.clip(a01, 0, 1) * 255 + 0.5).astype(np.uint8))
-        h, w = u8.shape
-        return QtGui.QPixmap.fromImage(QtGui.QImage(u8.data, w, h, w, QtGui.QImage.Format_Grayscale8).copy())
+        h, w = u8.shape[:2]
+        if u8.ndim == 3:
+            q = QtGui.QImage(u8.data, w, h, 3 * w, QtGui.QImage.Format_RGB888)
+        else:
+            q = QtGui.QImage(u8.data, w, h, w, QtGui.QImage.Format_Grayscale8)
+        return QtGui.QPixmap.fromImage(q.copy())
 
-    def set_image(self, img01):
+    def set_image(self, img01, keep_view=False):
+        """Grey (HxW) or colour (HxWx3) image in [0, 1]. keep_view: don't reset zoom/pan
+        (used when the same-size image is re-rendered, e.g. while sliders move)."""
         a = np.asarray(img01, np.float32)
-        h, w = a.shape
+        h, w = a.shape[:2]
+        same = keep_view and self._size == (w, h)
         self._size = (w, h)
         self._levels = [(1, self._to_pixmap(a))]
         f = 1
-        while max(a.shape) > 400:
+        while max(a.shape[:2]) > 400:
             hh, ww = a.shape[0] // 2 * 2, a.shape[1] // 2 * 2
-            blk = a[:hh, :ww].reshape(hh // 2, 2, ww // 2, 2)
+            blk = a[:hh, :ww].reshape(hh // 2, 2, ww // 2, 2, *a.shape[2:])
             # area average keeps lines continuous; blending in max-pooling keeps thin trails
             # from fading out at small zoom
             a = 0.5 * blk.mean(axis=(1, 3)) + 0.5 * blk.max(axis=(1, 3))
@@ -151,7 +159,10 @@ class Preview(QtWidgets.QGraphicsView):
             self._levels.append((f, self._to_pixmap(a)))
         self._cur = None
         self.scene().setSceneRect(0, 0, w, h)
-        self.fit()
+        if same:
+            self._update_level()
+        else:
+            self.fit()
 
     def clear(self):
         self.item.setPixmap(QtGui.QPixmap())
@@ -188,6 +199,471 @@ class Preview(QtWidgets.QGraphicsView):
 
     def mouseDoubleClickEvent(self, e):
         self.fit()
+
+
+# ---------------------------------------------------------------------------------------------
+class SaveWorker(QtCore.QObject):
+    done = QtCore.Signal(str)
+    failed = QtCore.Signal(str)
+
+    def __init__(self, image, overlay, A, opacity, color, path, icc):
+        super().__init__()
+        self.args = (image, overlay, A, opacity, color, path, icc)
+
+    @QtCore.Slot()
+    def run(self):
+        image, overlay, A, opacity, color, path, icc = self.args
+        try:
+            out = compose.composite(image, overlay, A, opacity, color)
+            imageio.write_color(path, out, icc)
+            self.done.emit(path)
+        except Exception as e:  # noqa: BLE001
+            self.failed.emit(f'{e}\n\n{traceback.format_exc()}')
+
+
+class StretchWorker(QtCore.QObject):
+    progress = QtCore.Signal(float, str)
+    done = QtCore.Signal(object, object, str)
+    failed = QtCore.Signal(str)
+
+    def __init__(self, paths):
+        super().__init__()
+        self.paths = paths
+
+    @QtCore.Slot()
+    def run(self):
+        try:
+            rgb, meta, desc = stretch.from_masters(self.paths, lambda f, m: self.progress.emit(f, m))
+            self.done.emit(rgb, meta, desc)
+        except Exception as e:  # noqa: BLE001
+            self.failed.emit(f'{e}\n\n{traceback.format_exc()}')
+
+
+def _is_trails_file(path):
+    """A file this app wrote (carries our stack geometry) or named like one."""
+    if 'trails_overlay' in os.path.basename(path).lower():
+        return True
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == '.png':
+            from PIL import Image
+            return imageio.GEOM_KEY in getattr(Image.open(path), 'text', {})
+        if ext in ('.tif', '.tiff'):
+            import tifffile
+            with tifffile.TiffFile(path) as t:
+                return imageio.GEOM_KEY in (t.pages[0].description or '')
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+class OverlayTab(QtWidgets.QWidget):
+    """Step 2: linear-add the trails onto a finished image, auto-aligned via metadata."""
+    FORMATS = [('16-bit TIFF', '.tif'), ('16-bit PNG', '.png'), ('JPEG (8-bit)', '.jpg')]
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+        self.image = None; self.image_meta = None; self.image_path = None
+        self.save_base = None                               # default output name stem
+        self.ov_step1 = None; self.ov_file = None          # (array, geometry)
+        self.masters = []                                   # masters used in step 1
+        self.cache = None; self.A = None
+        self.color = (1.0, 1.0, 1.0)
+        self.thread = None
+        self._timer = QtCore.QTimer(self); self._timer.setSingleShot(True); self._timer.setInterval(120)
+        self._timer.timeout.connect(self._render)
+
+        # --- finished image
+        self.img_edit = QtWidgets.QLineEdit(); self.img_edit.setReadOnly(True)
+        self.img_edit.setPlaceholderText('Drop your finished image here (TIFF, PNG, JPG, XISF, FITS)')
+        b_img = QtWidgets.QPushButton('Browse...'); b_img.clicked.connect(self._browse_image)
+        self.b_auto = QtWidgets.QPushButton('Use autostretched masters')
+        self.b_auto.setEnabled(False)
+        self.b_auto.setToolTip('No finished image yet? Build a quick auto-stretched image from the masters\n'
+                               'used in step 1 (R/G/B -> colour, Ha/OIII/SII -> SHO/HOO, otherwise mono)\n'
+                               'and overlay the trails on it. Placement is exact: it is the same stack.')
+        self.b_auto.clicked.connect(self._use_autostretch)
+        self.img_info = QtWidgets.QLabel(''); self.img_info.setWordWrap(True)
+        self.img_info.setStyleSheet('color: #9aa0a6')
+        g_img = QtWidgets.QGroupBox('Finished image')
+        vi = QtWidgets.QVBoxLayout(g_img)
+        r = QtWidgets.QHBoxLayout(); r.addWidget(self.img_edit); r.addWidget(b_img); vi.addLayout(r)
+        vi.addWidget(self.b_auto); vi.addWidget(self.img_info)
+
+        # --- trails source
+        self.r_step1 = QtWidgets.QRadioButton('From step 1 (last run)')
+        self.r_step1.setEnabled(False)
+        self.r_file = QtWidgets.QRadioButton('From file:')
+        self.r_file.setChecked(True)
+        self.ov_edit = QtWidgets.QLineEdit(); self.ov_edit.setReadOnly(True)
+        self.ov_edit.setPlaceholderText('trails overlay PNG/TIFF saved by step 1')
+        b_ov = QtWidgets.QPushButton('Browse...'); b_ov.clicked.connect(self._browse_overlay)
+        self.ov_info = QtWidgets.QLabel(''); self.ov_info.setWordWrap(True); self.ov_info.setStyleSheet('color: #9aa0a6')
+        for rb in (self.r_step1, self.r_file):
+            rb.toggled.connect(self._sources_changed)
+        g_ov = QtWidgets.QGroupBox('Trails')
+        vo = QtWidgets.QVBoxLayout(g_ov); vo.addWidget(self.r_step1)
+        r2 = QtWidgets.QHBoxLayout(); r2.addWidget(self.r_file); r2.addWidget(self.ov_edit, 1); r2.addWidget(b_ov)
+        vo.addLayout(r2); vo.addWidget(self.ov_info)
+
+        # --- alignment + orientation
+        self.align_info = QtWidgets.QLabel('Load a finished image and trails.'); self.align_info.setWordWrap(True)
+        self.cb_rot = QtWidgets.QComboBox()
+        for lbl in ('Not rotated', 'Rotated 90° clockwise', 'Rotated 180°', 'Rotated 90° counter-clockwise'):
+            self.cb_rot.addItem(lbl)
+        self.chk_mh = QtWidgets.QCheckBox('Mirrored ↔'); self.chk_mv = QtWidgets.QCheckBox('Mirrored ↕')
+        tip = ('If you rotated or flipped the image during processing, set it here so the trails\n'
+               'are turned the same way (rotation is applied first, then mirroring).\n'
+               'Not needed when both files carry a plate solution.')
+        for w_ in (self.cb_rot, self.chk_mh, self.chk_mv):
+            w_.setToolTip(tip)
+        g_al = QtWidgets.QGroupBox('Alignment')
+        va = QtWidgets.QVBoxLayout(g_al); va.addWidget(self.align_info)
+        ro = QtWidgets.QHBoxLayout(); ro.addWidget(QtWidgets.QLabel('Image was:')); ro.addWidget(self.cb_rot, 1)
+        va.addLayout(ro)
+        rm = QtWidgets.QHBoxLayout(); rm.addSpacing(70); rm.addWidget(self.chk_mh); rm.addWidget(self.chk_mv); rm.addStretch()
+        va.addLayout(rm)
+
+        # --- blend
+        self.sl_op = QtWidgets.QSlider(QtCore.Qt.Horizontal); self.sl_op.setRange(0, 200); self.sl_op.setValue(100)
+        self.lb_op = QtWidgets.QLabel('100%'); self.lb_op.setMinimumWidth(40)
+        self.b_color = QtWidgets.QPushButton(); self.b_color.setFixedWidth(46); self.b_color.clicked.connect(self._pick_color)
+        self.b_color.setToolTip('Trail colour')
+        b_white = QtWidgets.QPushButton('White'); b_white.clicked.connect(lambda: self._set_color((1.0, 1.0, 1.0)))
+        self._set_color((1.0, 1.0, 1.0), render=False)
+        g_bl = QtWidgets.QGroupBox('Blend: Linear Dodge (Add)')
+        fb = QtWidgets.QFormLayout(g_bl)
+        ro2 = QtWidgets.QHBoxLayout(); ro2.addWidget(self.sl_op, 1); ro2.addWidget(self.lb_op)
+        fb.addRow('Opacity', ro2)
+        rc = QtWidgets.QHBoxLayout(); rc.addWidget(self.b_color); rc.addWidget(b_white); rc.addStretch()
+        fb.addRow('Trail colour', rc)
+
+        # --- advanced
+        self.g_adv = QtWidgets.QGroupBox('Advanced'); self.g_adv.setCheckable(True); self.g_adv.setChecked(False)
+        fa = QtWidgets.QFormLayout()
+        self.cb_mode = QtWidgets.QComboBox()
+        for k, lbl in G.MODES.items():
+            self.cb_mode.addItem(lbl, k)
+        def spin(lo, hi, step, dec, val=0.0, suffix=''):
+            s = QtWidgets.QDoubleSpinBox(); s.setRange(lo, hi); s.setSingleStep(step); s.setDecimals(dec)
+            s.setValue(val); s.setSuffix(suffix); s.setKeyboardTracking(False); return s
+        self.sp_dx = spin(-20000, 20000, 1, 1, suffix=' px'); self.sp_dy = spin(-20000, 20000, 1, 1, suffix=' px')
+        self.sp_rot = spin(-180, 180, 0.05, 2, suffix=' °'); self.sp_scale = spin(5, 1000, 0.1, 2, 100.0, ' %')
+        b_reset = QtWidgets.QPushButton('Reset manual adjustments'); b_reset.clicked.connect(self._reset_adjust)
+        fa.addRow('Alignment method', self.cb_mode)
+        fa.addRow('X offset', self.sp_dx); fa.addRow('Y offset', self.sp_dy)
+        fa.addRow('Fine rotation', self.sp_rot); fa.addRow('Scale', self.sp_scale)
+        fa.addRow('', b_reset)
+        adv_inner = QtWidgets.QWidget(); adv_inner.setLayout(fa)
+        QtWidgets.QVBoxLayout(self.g_adv).addWidget(adv_inner)
+        self.g_adv.toggled.connect(adv_inner.setVisible); adv_inner.setVisible(False)
+
+        # --- output
+        self.cb_fmt = QtWidgets.QComboBox()
+        for lbl, _ in self.FORMATS:
+            self.cb_fmt.addItem(lbl)
+        self.cb_fmt.currentIndexChanged.connect(self._fmt_changed)
+        self.out_edit = QtWidgets.QLineEdit(); self.out_edit.setPlaceholderText('Choose where to save (Browse...)')
+        b_out = QtWidgets.QPushButton('Browse...'); b_out.clicked.connect(self._browse_out)
+        self.b_save = QtWidgets.QPushButton('Save image with trails')
+        f = self.b_save.font(); f.setBold(True); self.b_save.setFont(f); self.b_save.setMinimumHeight(34)
+        self.b_save.clicked.connect(self._save); self.b_save.setEnabled(False)
+        self.bar = QtWidgets.QProgressBar(); self.bar.setRange(0, 1); self.bar.setValue(0); self.bar.setTextVisible(False)
+        self.status = QtWidgets.QLabel(''); self.status.setWordWrap(True)
+        g_out = QtWidgets.QGroupBox('Output')
+        vo2 = QtWidgets.QVBoxLayout(g_out)
+        ro3 = QtWidgets.QHBoxLayout(); ro3.addWidget(self.cb_fmt); ro3.addWidget(self.out_edit, 1); ro3.addWidget(b_out)
+        vo2.addLayout(ro3)
+
+        left_inner = QtWidgets.QWidget()
+        vl = QtWidgets.QVBoxLayout(left_inner)
+        for g in (g_img, g_ov, g_al, g_bl, self.g_adv, g_out):
+            vl.addWidget(g)
+        vl.addWidget(self.b_save); vl.addWidget(self.bar); vl.addWidget(self.status); vl.addStretch()
+        scroll = QtWidgets.QScrollArea(); scroll.setWidget(left_inner); scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setMinimumWidth(400); scroll.setMaximumWidth(500)
+
+        # --- preview
+        self.preview = Preview()
+        self.chk_hide = QtWidgets.QCheckBox('Hide trails'); self.chk_hide.toggled.connect(self._schedule)
+        b_fit = QtWidgets.QPushButton('Fit'); b_fit.clicked.connect(self.preview.fit)
+        prow = QtWidgets.QHBoxLayout()
+        prow.addWidget(QtWidgets.QLabel('Preview  (wheel = zoom, drag = pan, double-click = fit)'))
+        prow.addStretch(); prow.addWidget(self.chk_hide); prow.addWidget(b_fit)
+        right = QtWidgets.QWidget(); vr = QtWidgets.QVBoxLayout(right); vr.addLayout(prow); vr.addWidget(self.preview, 1)
+
+        split = QtWidgets.QSplitter(); split.addWidget(scroll); split.addWidget(right); split.setStretchFactor(1, 1)
+        QtWidgets.QVBoxLayout(self).addWidget(split)
+
+        # live updates
+        self.sl_op.valueChanged.connect(lambda v: (self.lb_op.setText(f'{v}%'), self._schedule()))
+        for w_ in (self.cb_rot, self.cb_mode):
+            w_.currentIndexChanged.connect(self._replace)
+        for w_ in (self.chk_mh, self.chk_mv):
+            w_.toggled.connect(self._replace)
+        for w_ in (self.sp_dx, self.sp_dy, self.sp_rot, self.sp_scale):
+            w_.valueChanged.connect(self._replace)
+        self.g_adv.toggled.connect(self._replace)
+
+    # ---- inputs -----------------------------------------------------------------------------
+    def set_step1_result(self, overlay, geo, masters=None):
+        self.ov_step1 = (overlay, geo)
+        self.r_step1.setEnabled(True)
+        self.r_step1.setChecked(True)
+        self.masters = list(masters or [])
+        self.b_auto.setEnabled(bool(self.masters))
+        self.b_auto.setText(f'Use autostretched masters ({len(self.masters)})' if self.masters
+                            else 'Use autostretched masters')
+        self._sources_changed()
+
+    def _use_autostretch(self):
+        if not self.masters or (self.thread is not None and self._thread_running()):
+            return
+        self.b_auto.setEnabled(False); self.bar.setRange(0, 0)
+        self.status.setText('Building autostretched image from the masters...')
+        self._busy(True)
+        self.thread = QtCore.QThread(self)
+        self.sworker = StretchWorker(self.masters)
+        self.sworker.moveToThread(self.thread)
+        self.thread.started.connect(self.sworker.run)
+        self.sworker.progress.connect(lambda f, m: self.status.setText(m))
+        self.sworker.done.connect(self._autostretch_done); self.sworker.failed.connect(self._autostretch_failed)
+        for s in (self.sworker.done, self.sworker.failed):
+            s.connect(self.thread.quit)
+        self.thread.finished.connect(self.thread.deleteLater)
+        self.thread.start()
+
+    def _thread_running(self):
+        try:
+            return self.thread.isRunning()
+        except RuntimeError:
+            return False
+
+    def _autostretch_done(self, rgb, meta, desc):
+        self._busy(False); self.bar.setRange(0, 1); self.bar.setValue(1); self.b_auto.setEnabled(True)
+        self.image, self.image_meta = rgb, dict(meta or {}, icc=None)
+        self.image_meta['shape'] = rgb.shape[:2]
+        self.image_path = self.masters[0]
+        self.save_base = os.path.join(os.path.dirname(self.masters[0]), 'autostretch_trails')
+        self.img_edit.setText(f'Autostretch: {desc}')
+        h, w = rgb.shape[:2]
+        self.img_info.setText(f'{w}×{h} · {desc} · quick preview stretch, not a processed image')
+        self.status.setText('Autostretched image ready.')
+        self._sources_changed()
+
+    def _autostretch_failed(self, msg):
+        self._busy(False); self.bar.setRange(0, 1); self.bar.setValue(0); self.b_auto.setEnabled(True)
+        self.status.setText('Autostretch failed.')
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Critical, APP_NAME, msg.split('\n\n')[0], parent=self)
+        box.setDetailedText(msg); box.exec()
+
+    def handle_drop(self, paths):
+        for p in paths:
+            if os.path.splitext(p)[1].lower() not in imageio.FINISHED_EXT:
+                continue
+            if _is_trails_file(p):
+                self._load_overlay(p)
+            else:
+                self._load_image(p)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.handle_drop([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+
+    def _browse_image(self):
+        p, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, 'Open finished image', '', 'Images (*.tif *.tiff *.png *.jpg *.jpeg *.xisf *.fit *.fits *.fts);;All files (*)')
+        if p:
+            self._load_image(p)
+
+    def _browse_overlay(self):
+        p, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, 'Open trails overlay', '', 'Trails overlay (*.png *.tif *.tiff);;All files (*)')
+        if p:
+            self._load_overlay(p)
+
+    def _busy(self, on):
+        if on:
+            QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        else:
+            QtWidgets.QApplication.restoreOverrideCursor()
+
+    def _load_image(self, p):
+        self._busy(True)
+        try:
+            self.image, self.image_meta = imageio.read_color(p)
+        except Exception as e:  # noqa: BLE001
+            self._busy(False)
+            QtWidgets.QMessageBox.critical(self, APP_NAME, f'Could not open {os.path.basename(p)}:\n{e}')
+            return
+        self._busy(False)
+        self.image_path = p
+        self.save_base = None
+        self.img_edit.setText(p)
+        h, w = self.image.shape[:2]
+        bits = [f'{w}×{h}']
+        if G.astrometry(self.image_meta) is not None:
+            bits.append('plate solved')
+        ps = G.pixscale(self.image_meta)
+        if ps:
+            bits.append(f'{ps:.3f}″/px')
+        if self.image_meta.get('icc'):
+            bits.append('colour profile kept')
+        self.img_info.setText(' · '.join(bits))
+        self._sources_changed()
+
+    def _load_overlay(self, p):
+        self._busy(True)
+        try:
+            self.ov_file = imageio.read_overlay(p)
+        except Exception as e:  # noqa: BLE001
+            self._busy(False)
+            QtWidgets.QMessageBox.critical(self, APP_NAME, f'Could not open {os.path.basename(p)}:\n{e}')
+            return
+        self._busy(False)
+        self.ov_edit.setText(p)
+        self.r_file.setChecked(True)
+        self._sources_changed()
+
+    def _overlay(self):
+        if self.r_step1.isChecked() and self.ov_step1 is not None:
+            return self.ov_step1
+        return self.ov_file
+
+    def _sources_changed(self):
+        ov = self._overlay()
+        if ov is not None:
+            a, geo = ov
+            bits = [f'{a.shape[1]}×{a.shape[0]}']
+            if geo and G.astrometry(geo) is not None:
+                bits.append('plate solution included')
+            if geo and G.pixscale(geo):
+                bits.append(f'{G.pixscale(geo):.3f}″/px')
+            if not geo:
+                bits.append('no stack metadata (older file): centred placement')
+            self.ov_info.setText(' · '.join(bits))
+        else:
+            self.ov_info.setText('')
+        if self.image is not None and ov is not None:
+            self.cache = compose.PreviewCache(self.image, ov[0])
+            self._replace(fit=True)
+        elif self.image is not None:
+            self.preview.set_image(compose.block_mean(self.image, max(1, int(np.ceil(max(self.image.shape[:2]) / 1600)))))
+        self.b_save.setEnabled(self.image is not None and ov is not None)
+
+    # ---- placement + preview -----------------------------------------------------------------
+    def _adjust(self):
+        a = dict(rot90=self.cb_rot.currentIndex(), mirror_h=self.chk_mh.isChecked(), mirror_v=self.chk_mv.isChecked())
+        if self.g_adv.isChecked():
+            a.update(fine_deg=self.sp_rot.value(), scale_pct=self.sp_scale.value(),
+                     dx=self.sp_dx.value(), dy=self.sp_dy.value())
+        return a
+
+    def _replace(self, *_, fit=False):
+        ov = self._overlay()
+        if self.image is None or ov is None:
+            return
+        mode = self.cb_mode.currentData() if self.g_adv.isChecked() else 'auto'
+        self.A, method, detail = compose.placement(ov[0].shape, ov[1], self.image.shape[:2], self.image_meta,
+                                                   mode, self._adjust())
+        icon = {'astrometric': '✔ ', 'scale': '◐ ', 'centre': '◯ ', 'none': '◯ '}.get(method, '')
+        hint = '' if method == 'astrometric' else '  (use Advanced → offsets if it needs nudging)'
+        self.align_info.setText(icon + detail + hint)
+        self._fit_next = fit
+        self._schedule()
+
+    def _schedule(self, *_):
+        self._timer.start()
+
+    def _render(self):
+        if self.cache is None or self.A is None:
+            return
+        if self.chk_hide.isChecked():
+            img = self.cache.img
+        else:
+            img = self.cache.render(self.A, self.sl_op.value() / 100.0, self.color)
+        self.preview.set_image(img, keep_view=not getattr(self, '_fit_next', False))
+        self._fit_next = False
+
+    def _set_color(self, c, render=True):
+        self.color = tuple(float(x) for x in c)
+        r, g, b = (int(255 * x) for x in self.color)
+        self.b_color.setStyleSheet(f'background-color: rgb({r},{g},{b}); border: 1px solid #555; min-height: 18px;')
+        if render:
+            self._schedule()
+
+    def _pick_color(self):
+        r, g, b = (int(255 * x) for x in self.color)
+        c = QtWidgets.QColorDialog.getColor(QtGui.QColor(r, g, b), self, 'Trail colour')
+        if c.isValid():
+            self._set_color((c.redF(), c.greenF(), c.blueF()))
+
+    def _reset_adjust(self):
+        for s, v in ((self.sp_dx, 0.0), (self.sp_dy, 0.0), (self.sp_rot, 0.0), (self.sp_scale, 100.0)):
+            s.blockSignals(True); s.setValue(v); s.blockSignals(False)
+        self.cb_mode.setCurrentIndex(0)
+        self._replace()
+
+    # ---- output ------------------------------------------------------------------------------
+    def _ext(self):
+        return self.FORMATS[self.cb_fmt.currentIndex()][1]
+
+    def _fmt_changed(self):
+        t = self.out_edit.text().strip()
+        if t:
+            self.out_edit.setText(os.path.splitext(t)[0] + self._ext())
+
+    def _browse_out(self):
+        start = self.out_edit.text().strip()
+        if not start and self.save_base:
+            start = self.save_base + self._ext()
+        elif not start and self.image_path:
+            base = os.path.splitext(os.path.basename(self.image_path))[0]
+            start = os.path.join(os.path.dirname(self.image_path), base + '_trails' + self._ext())
+        lbl, ext = self.FORMATS[self.cb_fmt.currentIndex()]
+        p, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Save image with trails', start, f'{lbl} (*{ext})')
+        if p:
+            if os.path.splitext(p)[1].lower() not in (ext, '.tiff', '.jpeg'):
+                p = os.path.splitext(p)[0] + ext
+            self.out_edit.setText(p)
+        return bool(p)
+
+    def _save(self):
+        ov = self._overlay()
+        if self.image is None or ov is None or self.A is None:
+            return
+        if not self.out_edit.text().strip() and not self._browse_out():
+            return
+        out = self.out_edit.text().strip()
+        if self.image_path and os.path.abspath(out) == os.path.abspath(self.image_path):
+            QtWidgets.QMessageBox.warning(self, APP_NAME, 'Choose a different file name. The original image is never overwritten.')
+            return
+        self.b_save.setEnabled(False); self.bar.setRange(0, 0); self.status.setText('Saving...')
+        self.thread = QtCore.QThread(self)
+        self.worker = SaveWorker(self.image, ov[0], self.A, self.sl_op.value() / 100.0, self.color, out,
+                                 self.image_meta.get('icc'))
+        self.worker.moveToThread(self.thread)
+        self.thread.started.connect(self.worker.run)
+        self.worker.done.connect(self._saved); self.worker.failed.connect(self._save_failed)
+        for s in (self.worker.done, self.worker.failed):
+            s.connect(self.thread.quit)
+        self.thread.finished.connect(self.thread.deleteLater)
+        self.thread.start()
+
+    def _saved(self, path):
+        self.bar.setRange(0, 1); self.bar.setValue(1); self.b_save.setEnabled(True)
+        self.status.setText(f'Saved {path}')
+
+    def _save_failed(self, msg):
+        self.bar.setRange(0, 1); self.bar.setValue(0); self.b_save.setEnabled(True)
+        self.status.setText('Saving failed.')
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Critical, APP_NAME, msg.split('\n\n')[0], parent=self)
+        box.setDetailedText(msg); box.exec()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -296,13 +772,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self.prev_note = QtWidgets.QLabel('')
         prow = QtWidgets.QHBoxLayout()
         prow.addWidget(QtWidgets.QLabel('Preview  (wheel = zoom, drag = pan, double-click = fit)'))
-        prow.addStretch(); prow.addWidget(self.prev_note); prow.addWidget(self.b_fit); prow.addWidget(self.b_100); prow.addWidget(self.b_open)
+        self.b_to2 = QtWidgets.QPushButton('Add to image →')
+        self.b_to2.setEnabled(False)
+        self.b_to2.setToolTip('Linear-add these trails onto your finished image (step 2)')
+        self.b_to2.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
+        prow.addStretch(); prow.addWidget(self.prev_note); prow.addWidget(self.b_fit); prow.addWidget(self.b_100)
+        prow.addWidget(self.b_open); prow.addWidget(self.b_to2)
         right = QtWidgets.QWidget()
         vr = QtWidgets.QVBoxLayout(right); vr.addLayout(prow); vr.addWidget(self.preview, 1)
 
         split = QtWidgets.QSplitter()
         split.addWidget(left); split.addWidget(right); split.setStretchFactor(1, 1)
-        self.setCentralWidget(split)
+        self.overlay_tab = OverlayTab()
+        self.tabs = QtWidgets.QTabWidget()
+        self.tabs.addTab(split, '1 · Extract trails')
+        self.tabs.addTab(self.overlay_tab, '2 · Add to image')
+        self.setCentralWidget(self.tabs)
         self.setAcceptDrops(True)
 
         if initial_files:
@@ -314,7 +799,11 @@ class MainWindow(QtWidgets.QMainWindow):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        self.files.add_paths([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+        paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if self.tabs.currentIndex() == 1:
+            self.overlay_tab.handle_drop(paths)
+        else:
+            self.files.add_paths(paths)
 
     # --- helpers
     def _fmt(self):
@@ -419,20 +908,26 @@ class MainWindow(QtWidgets.QMainWindow):
         self.bar.setValue(int(frac * 1000))
         self.status.setText(msg)
 
-    def _on_done(self, res, out):
+    def _on_done(self, res, out, geo):
         self._set_running(False)
         self.last_output = out
         self.b_open.setEnabled(True)
+        self.b_to2.setEnabled(True)
         self.bar.setValue(1000)
         self.status.setText(f'Saved {out}')
         if self._fmt() == 'tiff':
             # linear data is dark; preview it with the PNG look so it's inspectable
             disp = np.interp(res, detect.LOOK_X, detect.LOOK_Y) / detect.LOOK_Y[-1]
             self.prev_note.setText('linear TIFF shown with display stretch')
+            look = np.interp(res, detect.LOOK_X, detect.LOOK_Y).astype(np.float32)
         else:
             disp = res
             self.prev_note.setText('')
+            look = res
         self.preview.set_image(disp)
+        masters = [f for f in self.files.paths()
+                   if self.chk_masters.isChecked() or imageio.has_embedded_rejection(f)]
+        self.overlay_tab.set_step1_result(look, geo, masters)   # step 2 blends the display look
 
     def _on_failed(self, msg):
         self._set_running(False)

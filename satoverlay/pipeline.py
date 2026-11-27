@@ -70,15 +70,19 @@ def run(files, out_path, fmt='tiff', params=None, finish_opts=None, combine='max
     fo = dict(finish_opts or {})
     fo['look'] = 'linear' if fmt == 'tiff' else 'curve'
     res = detect.finish(combined, **fo)
+    # stack geometry (size, pixel scale, plate solution) travels with the overlay, so the
+    # "Add to image" step can place it on a cropped / rotated / resized finished image
+    geo = imageio.stack_geometry(imageio.read_metadata(f0, use_master[f0]), s0)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or '.', exist_ok=True)
     if fmt == 'tiff':
         desc = (f'Satellite trails overlay (linear). Inputs: {", ".join(nm for nm, _ in infos)}. '
                 f'Combined by {combine}. '
                 f'Scale: 99.5th pct of trail signal = 1.0, soft edges sigma {fo.get("soft_sigma", 1.6)}, '
                 f'background cut {fo.get("cut", 0.04)}, blur sigma {detect.LOOK_BLUR}.')
-        imageio.write_tiff16(out_path, res, desc)
+        imageio.write_tiff16(out_path, res, desc, geometry=geo)
     else:
-        imageio.write_png16(out_path, res)
-    say(f'Saved {out_path} ({time.time() - t0:.0f} s total)')
+        imageio.write_png16(out_path, res, geometry=geo)
+    say(f'Saved {out_path} ({time.time() - t0:.0f} s total)'
+        + ('; plate solution stored with it' if 'astrometry' in geo else ''))
     prog(1.0, 'Done')
-    return res, infos
+    return res, infos, geo

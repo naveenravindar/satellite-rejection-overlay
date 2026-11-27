@@ -33,6 +33,24 @@ which means registered to the same reference.
 
 The preview zooms with the mouse wheel and pans by dragging. Double-click to fit.
 
+### Step 2: add the trails to your finished image
+
+Click **Add to image →** and drop in your finished image (TIFF, PNG, JPG, XISF or FITS). The
+trails are linear-added (Photoshop's *Linear Dodge (Add)*) and placed automatically:
+
+- **Both files plate-solved** (e.g. an XISF from PixInsight): exact placement, even after
+  cropping, rotating, mirroring or resizing.
+- **Pixel scale known in both**: rescaled and centred.
+- **Otherwise**: same scale with the centres matched. Set *Image was rotated / mirrored* if you
+  flipped it during processing, and use *Advanced* for X/Y offset, fine rotation and scale.
+
+No finished image yet? If step 1 ran on masters, **Use autostretched masters** builds a quick
+auto-stretched image from them (R/G/B → colour, Ha/OIII/SII → SHO/HOO, otherwise mono) with
+exact placement.
+
+Adjust the opacity and trail colour in the live preview, then save as 16-bit TIFF, 16-bit PNG
+or JPG. The original is never overwritten and its colour profile is kept.
+
 > Windows SmartScreen may warn that the app is unrecognised because it isn't code-signed.
 > Click **More info → Run anyway**.
 
