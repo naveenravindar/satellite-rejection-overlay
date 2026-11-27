@@ -6,14 +6,18 @@
 | `app.py` | Entry point: GUI by default, `--cli ...` for headless batch runs |
 | `satoverlay/detect.py` | Trail extraction (`extract_trails`) and output scaling/look (`finish`) |
 | `satoverlay/pipeline.py` | Size check, then per-file extraction, combine (max/sum), finish, save |
-| `satoverlay/imageio.py` | FITS reader (no astropy), XISF via `xisf`, embedded rejection-map lookup, 16-bit TIFF/PNG writers |
+| `satoverlay/imageio.py` | FITS reader (no astropy), XISF via `xisf`, embedded rejection-map lookup, stack metadata and geometry JSON, colour readers, 16-bit TIFF/PNG writers (incl. native 16-bit RGB PNG) |
 | `satoverlay/geometry.py` | Overlay→image placement: plate solution (PixInsight control points / FITS TAN WCS), pixel scale, centring; manual adjustments; warp |
 | `satoverlay/stretch.py` | STF-style autostretch; quick colour/mono image from the masters' integration images (filter from the FILTER keyword or file name) |
 | `satoverlay/compose.py` | Linear add (Linear Dodge), placement plus adjustments, fast preview cache |
 | `satoverlay/gui.py` | PySide6 window: tab 1 extracts trails, tab 2 adds them to an image |
 | `satoverlay/cli.py` | `python -m satoverlay.cli` |
+| `satoverlay/__init__.py` | Version (`__version__`) |
+| `assets/icon.ico`, `assets/icon.png` | App icon: embedded in the exe / used for the window and taskbar |
+| `docs/index.html`, `docs/img/` | How-to guide served by GitHub Pages (`.nojekyll`); bump `?v=N` on images you replace |
 | `tools/make_icon.py` | Generates `assets/icon.ico` / `icon.png` |
 | `build.ps1` | PyInstaller single-file build (`-Dist <folder>` to build elsewhere) |
+| `requirements.txt` | Pinned dependencies (PySide6_Essentials only, not the full PySide6) |
 
 ## Things worth knowing
 - **Input values** are rejected-frame fractions (k/N). A one-frame trail is about 1/N, so
