@@ -127,7 +127,18 @@ def _fits_wcs_points(meta):
     xs, ys = xs.ravel(), ys.ravel()
     # FITS pixel indices follow storage order; our arrays may be row-flipped relative to it
     stored_row = (H - 1 - ys) if meta.get('flipped') else ys
-    u, v = CD @ np.vstack([xs + 1 - k('CRPIX1'), stored_row + 1 - k('CRPIX2')])
+    du, dv = xs + 1 - k('CRPIX1'), stored_row + 1 - k('CRPIX2')
+    # SIP distortion (astrometry.net / TAN-SIP): u' = u + sum A_p_q u^p v^q, same for v with B
+    if '-SIP' in ctype.upper() or k('A_ORDER') is not None:
+        au, bv = du.copy(), dv.copy()
+        for P_, Q_ in ((p_, q_) for p_ in range(10) for q_ in range(10) if 2 <= p_ + q_ <= 9):
+            a_c, b_c = k(f'A_{P_}_{Q_}'), k(f'B_{P_}_{Q_}')
+            if a_c:
+                au = au + a_c * du ** P_ * dv ** Q_
+            if b_c:
+                bv = bv + b_c * du ** P_ * dv ** Q_
+        du, dv = au, bv
+    u, v = CD @ np.vstack([du, dv])
     ra, dec = _tan_deproject(u, v, k('CRVAL1'), k('CRVAL2'))
     return np.c_[xs, ys], np.c_[ra, dec]
 

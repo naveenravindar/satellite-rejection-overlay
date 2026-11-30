@@ -1,4 +1,4 @@
-﻿"""Satellite trail extraction from a linear rejection map.
+"""Satellite trail extraction from a linear rejection map.
 
 Pipeline (see CLAUDE.md for the reasoning):
   1. 4x4 block-mean downsample, coarse median background, local robust sigma -> z-score map.
@@ -38,6 +38,7 @@ DEFAULTS = dict(
 F = 4                      # detection downsample factor
 QL = 12                    # quarter length (ds px); full line filter = 4*QL
 OFF = np.arange(-8, 8.01, 0.5)                 # perpendicular sample offsets (px)
+TSCALE = 4000.0                                # trail curvature polynomial variable u = t / TSCALE
 NULL_SHIFTS = (-19.0, -12.0, 12.0, 19.0)       # parallel null lines (cleanest one is used,
                                                # so dense bundles of trails still work)
 
@@ -48,6 +49,15 @@ LOOK_X = np.linspace(0, 1, 21)
 LOOK_Y = np.array([0.0, 0.0145, 0.0271, 0.0396, 0.051, 0.0608, 0.0733, 0.0898, 0.1145, 0.1408,
                    0.1725, 0.211, 0.2498, 0.3004, 0.3588, 0.4216, 0.4871, 0.551, 0.6067, 0.6549,
                    0.67])
+
+
+def trail_points(rho, a, poly, t0, t1, n=9):
+    """Points (x, y array coords) along a detected trail segment: base line (rho, a) plus the
+    curvature polynomial, from t0 to t1."""
+    t = np.linspace(float(t0), float(t1), n)
+    r = rho + (np.polyval(poly, t / TSCALE) if poly is not None else 0.0)
+    c, s_ = np.cos(a), np.sin(a)
+    return np.c_[r * c - t * s_, r * s_ + t * c]
 
 
 def _up(x, k, shape):
@@ -184,7 +194,6 @@ def extract_trails(img, params=None, progress=None, cancel=None):
     ci = len(OFF) // 2
     left = (OFF <= -5); right = (OFF >= 5)
 
-    TSCALE = 4000.0                            # polynomial variable u = t / TSCALE
 
     def offs(poly, tt):
         return np.polyval(poly, tt / TSCALE) if poly is not None else 0.0

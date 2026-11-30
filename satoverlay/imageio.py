@@ -251,6 +251,55 @@ def read_metadata(path, master=False):
     return None
 
 
+def _iso(v):
+    """Normalise a FITS/XISF date string to ISO 'YYYY-MM-DDTHH:MM:SS' (UTC), or None."""
+    if v is None:
+        return None
+    s = str(v).strip().strip("'").replace(' ', 'T').rstrip('Z')
+    return s[:19] if len(s) >= 10 else None
+
+
+def observation(meta):
+    """Observation time span (UTC) and site from metadata, as far as available:
+    {'start', 'end', 'lat', 'lon', 'elev', 'filter'} (missing values are None)."""
+    if not meta:
+        return {}
+    p, k = meta.get('props', {}), meta.get('keywords', {})
+
+    def num(*vals):
+        for v in vals:
+            try:
+                if v is not None and str(v).strip() != '':
+                    return float(str(v).strip().strip("'"))
+            except ValueError:
+                pass
+        return None
+    return {
+        'start': _iso(p.get('Observation:Time:Start') or k.get('DATE-OBS')),
+        'end': _iso(p.get('Observation:Time:End') or k.get('DATE-END')),
+        'lat': num(p.get('Observation:Location:Latitude'), k.get('SITELAT'), k.get('OBSGEO-B'), k.get('LAT-OBS')),
+        'lon': num(p.get('Observation:Location:Longitude'), k.get('SITELONG'), k.get('OBSGEO-L'), k.get('LONG-OBS')),
+        'elev': num(p.get('Observation:Location:Elevation'), k.get('SITEELEV'), k.get('OBSGEO-H'), k.get('ALT-OBS')),
+        'filter': (str(p.get('Instrument:Filter:Name') or k.get('FILTER') or '').strip() or None),
+    }
+
+
+def merge_observations(obs_list):
+    """Union time span (earliest start, latest end) and the first known site."""
+    out = {'start': None, 'end': None, 'lat': None, 'lon': None, 'elev': None}
+    for o in obs_list:
+        if not o:
+            continue
+        if o.get('start') and (out['start'] is None or o['start'] < out['start']):
+            out['start'] = o['start']
+        if o.get('end') and (out['end'] is None or o['end'] > out['end']):
+            out['end'] = o['end']
+        for key in ('lat', 'lon', 'elev'):
+            if out[key] is None and o.get(key) is not None:
+                out[key] = o[key]
+    return out
+
+
 def stack_geometry(meta, shape):
     """Compact, JSON-able geometry saved with an overlay: size, pixel scale, plate solution."""
     from . import geometry as G

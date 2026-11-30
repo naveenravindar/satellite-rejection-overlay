@@ -45,6 +45,8 @@ def run(files, out_path, fmt='tiff', params=None, finish_opts=None, combine='max
                              f'{s0[1]}x{s0[0]}. All inputs must be the same size (registered to one reference).')
     combined = None
     infos = []
+    trail_list = []                      # every detected trail segment, for the classifier
+    obs_list = []
     t0 = time.time()
     for k, f in enumerate(files):
         name = os.path.basename(f)
@@ -60,6 +62,13 @@ def run(files, out_path, fmt='tiff', params=None, finish_opts=None, combine='max
         del img
         say(f'{name}: {info["trails"]} trails, {time.time() - t:.0f} s')
         infos.append((name, info))
+        obs = imageio.observation(imageio.read_metadata(f, use_master[f]))
+        obs_list.append(obs)
+        for rho, a, lvl, segs, poly in info['lines']:
+            for t_a, t_b in segs:
+                pts = detect.trail_points(rho, a, poly, t_a, t_b, 9)
+                trail_list.append({'file': name, 'filter': obs.get('filter'), 'level': round(float(lvl), 6),
+                                   'pts': np.round(pts, 1).tolist()})
         if combined is None:
             combined = trails
         elif combine == 'sum':
@@ -73,15 +82,22 @@ def run(files, out_path, fmt='tiff', params=None, finish_opts=None, combine='max
     # stack geometry (size, pixel scale, plate solution) travels with the overlay, so the
     # "Add to image" step can place it on a cropped / rotated / resized finished image
     geo = imageio.stack_geometry(imageio.read_metadata(f0, use_master[f0]), s0)
+    geo['trails'] = trail_list
+    geo['observation'] = imageio.merge_observations(obs_list)
+    geo['source'] = {'path': f0, 'master': bool(use_master[f0])}   # in memory only (plate solving)
+    # what gets embedded in the saved file: never the site location or local paths, since
+    # overlay images get shared online (a location in there would work like a photo GPS tag)
+    file_geo = {k: v for k, v in geo.items() if k not in ('source', 'observation')}
+    file_geo['observation'] = {'start': geo['observation']['start'], 'end': geo['observation']['end']}
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or '.', exist_ok=True)
     if fmt == 'tiff':
         desc = (f'Satellite trails overlay (linear). Inputs: {", ".join(nm for nm, _ in infos)}. '
                 f'Combined by {combine}. '
                 f'Scale: 99.5th pct of trail signal = 1.0, soft edges sigma {fo.get("soft_sigma", 1.6)}, '
                 f'background cut {fo.get("cut", 0.04)}, blur sigma {detect.LOOK_BLUR}.')
-        imageio.write_tiff16(out_path, res, desc, geometry=geo)
+        imageio.write_tiff16(out_path, res, desc, geometry=file_geo)
     else:
-        imageio.write_png16(out_path, res, geometry=geo)
+        imageio.write_png16(out_path, res, geometry=file_geo)
     say(f'Saved {out_path} ({time.time() - t0:.0f} s total)'
         + ('; plate solution stored with it' if 'astrometry' in geo else ''))
     prog(1.0, 'Done')

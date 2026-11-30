@@ -14,14 +14,24 @@ def placement(ov_shape, ov_geo, im_shape, im_meta, mode='auto', adjust=None):
     return A, method, detail
 
 
+def warp_any(overlay, A, out_shape):
+    """Warp a grey (HxW) or colour (HxWx3, e.g. trails coloured by class) overlay."""
+    if overlay.ndim == 3:
+        return np.stack([G.warp(np.asarray(overlay[..., c], np.float32), A, out_shape)
+                         for c in range(overlay.shape[2])], -1)
+    return G.warp(overlay, A, out_shape)
+
+
 def add(image, ov_warped, opacity=1.0, color=(1.0, 1.0, 1.0)):
-    """result = image + opacity * colour * trails, clipped (Linear Dodge (Add))."""
+    """result = image + opacity * colour * trails, clipped (Linear Dodge (Add)).
+    A colour overlay keeps its own colours (colour then acts as a tint multiplier)."""
     c = np.asarray(color, np.float32).reshape(1, 1, 3) * float(opacity)
-    return np.clip(image + ov_warped[..., None] * c, 0, 1).astype(np.float32)
+    ov = ov_warped if ov_warped.ndim == 3 else ov_warped[..., None]
+    return np.clip(image + ov * c, 0, 1).astype(np.float32)
 
 
 def composite(image, overlay, A, opacity=1.0, color=(1.0, 1.0, 1.0)):
-    return add(image, G.warp(overlay, A, image.shape[:2]), opacity, color)
+    return add(image, warp_any(overlay, A, image.shape[:2]), opacity, color)
 
 
 # ---- fast preview at reduced resolution ------------------------------------------------------
@@ -62,8 +72,11 @@ class PreviewCache:
         while q * 2 <= self.k:
             q *= 2
         self.q = q
-        self.ov = pyr_down(overlay, q)
+        if overlay.ndim == 3:
+            self.ov = np.stack([pyr_down(np.asarray(overlay[..., c], np.float32), q) for c in range(overlay.shape[2])], -1)
+        else:
+            self.ov = pyr_down(overlay, q)
 
     def render(self, A_full, opacity, color):
         A = rescale_affine(A_full, self.q, self.k)
-        return add(self.img, G.warp(self.ov, A, self.img.shape[:2]), opacity, color)
+        return add(self.img, warp_any(self.ov, A, self.img.shape[:2]), opacity, color)

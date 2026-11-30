@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Satellite Rejection Overlay: how to use</title>
-<meta name="description" content="Extract satellite trails from PixInsight rejection maps or WBPP masters into a clean overlay, then blend it onto your image.">
+<meta name="description" content="Extract satellite trails from PixInsight rejection maps or WBPP masters into a clean overlay, blend it onto your image, and classify each trail by orbit family.">
 <link rel="icon" href="img/icon.png">
 <style>
   :root {
@@ -77,17 +77,18 @@
     <div>
       <h1>Satellite Rejection Overlay</h1>
       <p class="tag">Turn PixInsight rejection maps into a clean image of <b>just the satellite trails</b>: no stars,
-        no nebula, no noise. Then show them off on your final image.</p>
+        no nebula, no noise. Show them off on your final image, and find out which kind of satellite made each one.</p>
       <a class="btn primary" href="https://github.com/naveenravindar/satellite-rejection-overlay/releases/latest">⬇ Download for Windows</a>
       <a class="btn ghost" href="https://github.com/naveenravindar/satellite-rejection-overlay">View on GitHub</a>
-      <div class="muted" style="font-size:.9rem;margin-top:6px">A single <code>.exe</code>, nothing to install. Windows 10/11, 64-bit.</div>
+      <div class="muted" style="font-size:.9rem;margin-top:6px">A single <code>.exe</code>, nothing to install. Windows 10/11, 64-bit.
+        Exe won't start? Use the <a href="#tips">folder version</a>.</div>
     </div>
   </div>
 </header>
 
 <nav><div class="wrap">
   <a href="#what">What it does</a><a href="#start">Quick start</a><a href="#inputs">Getting the input</a>
-  <a href="#options">Options</a><a href="#addimage">Add to your image</a><a href="#autostretch">Autostretch</a><a href="#overlay">In Photoshop</a><a href="#tips">Tips &amp; troubleshooting</a><a href="#cli">Command line</a>
+  <a href="#options">Options</a><a href="#addimage">Add to your image</a><a href="#autostretch">Autostretch</a><a href="#classify">Classify</a><a href="#overlay">In Photoshop</a><a href="#tips">Tips &amp; troubleshooting</a><a href="#cli">Command line</a>
 </div></nav>
 
 <main class="wrap">
@@ -110,16 +111,20 @@
   <ol class="steps">
     <li><b>Download</b> <code>SatelliteRejectionOverlay.exe</code> from the
       <a href="https://github.com/naveenravindar/satellite-rejection-overlay/releases/latest">latest release</a> and run it.
-      The first launch takes a few seconds while it unpacks.</li>
+      Each launch takes a few seconds while it unpacks. If the exe shows a startup error, use
+      <code>SatelliteRejectionOverlay-folder.zip</code> from the same release instead (see
+      <a href="#tips">Tips &amp; troubleshooting</a>).</li>
     <li><b>Drag your files into the window</b>: rejection maps or masters, FITS or XISF. Several at once is fine, e.g. L, R, G, B.</li>
     <li>If you dropped <b>masters</b>, tick <b>Inputs are masters</b>. The rejection map is pulled out of each one.</li>
     <li>Pick how to <b>combine</b> them and the <b>output</b> format (see <a href="#options">Options</a>).</li>
-    <li>Click <b>Run</b> and choose where to save. Each 6248×4176 map takes about 15–40 s.
+    <li>Click <b>Run</b> and choose where to save. Each 6248×4176 map takes about 15 to 40 s.
       The result appears in the preview: scroll to zoom, drag to pan, double-click to fit.</li>
     <li>Click <b>Add to image →</b> to put the trails onto your finished picture. See
       <a href="#addimage">Add the trails to your image</a>.</li>
+    <li>Open <b>3 · Classify</b> to find out what kind of satellite made each trail. See
+      <a href="#classify">Classify the satellites</a>.</li>
   </ol>
-  <figure><img src="img/app.png?v=2" alt="The Satellite Rejection Overlay window with three masters loaded and the extracted trails in the preview">
+  <figure><img src="img/app.png?v=3" alt="The Satellite Rejection Overlay window with three masters loaded and the extracted trails in the preview">
     <figcaption>Three M42 masters loaded, combined with Sum, and the finished overlay in the preview.</figcaption></figure>
 </section>
 
@@ -171,7 +176,7 @@
       <b>Save image with trails</b> as <b>16-bit TIFF</b>, <b>16-bit PNG</b> or JPG. Your original is never
       overwritten, and its colour profile is kept.</li>
   </ol>
-  <figure><img src="img/app_overlay.jpg?v=2" alt="The Add to image tab: a cropped, plate-solved M42 image with the trails placed automatically">
+  <figure><img src="img/app_overlay.jpg?v=3" alt="The Add to image tab: a cropped, plate-solved M42 image with the trails placed automatically">
     <figcaption>A cropped finished image of M42. Both files carry a plate solution, so the trails are placed
       exactly with no manual work. Rotated, mirrored or resized images are lined up the same way.</figcaption></figure>
   <table>
@@ -199,8 +204,119 @@
     your target straight away. It takes a few seconds. R, G and B masters become a colour image, Ha/OIII/SII become
     SHO (or HOO), and anything else is shown in mono. Placement is exact because it's the same stack. This is a
     quick-look stretch, not a processed image: for your final picture, use your own processed image instead.</p>
-  <figure><img src="img/app_autostretch.jpg?v=2" alt="The Add to image tab using an autostretched RGB image built from the three M42 masters, with the trails added">
+  <figure><img src="img/app_autostretch.jpg?v=3" alt="The Add to image tab using an autostretched RGB image built from the three M42 masters, with the trails added">
     <figcaption>Three M42 masters (R, G, B) auto-stretched into a colour image, with the trails from step 1 added.</figcaption></figure>
+</section>
+
+<section id="classify">
+  <h2>Classify the satellites (step 3)</h2>
+  <p>Every satellite family crosses a given patch of sky at its own angle. The angle depends on the orbit's
+    inclination and altitude, whether the pass is northbound or southbound, and where your field sits relative to
+    your site at the time. Tab <b>3 · Classify</b> measures each trail's angle on the sky (its position angle, from
+    celestial north through east) and compares it with the angles each family would show over your field during your
+    observing dates. It only counts times when your field was above 15°, the Sun was below −10° and the satellite was
+    in sunlight.</p>
+  <ol class="steps">
+    <li>Run step 1 first, or click <b>Browse...</b> and load a trails overlay saved by v1.2 or later. Overlays from
+      v1.2 carry the trail list.</li>
+    <li><b>Plate solution.</b> The trail angles have to be measured on the sky, so the image needs a plate solution.
+      There are two ways to get one:
+      <ul>
+        <li><b>From the files.</b> Plate-solved masters (PixInsight ImageSolver, or WBPP with solving on) already
+          carry it. Nothing to do.</li>
+        <li><b>From astrometry.net.</b> If the files have no solution, paste your free
+          <a href="https://nova.astrometry.net/api_help">astrometry.net API key</a> and click
+          <b>Plate-solve with astrometry.net</b>. The image is uploaded privately (not public, no commercial use).
+          A solve usually takes under a minute, and each file is solved only once. If the stack image has no stars to
+          solve on, use <b>Solve from another image of this frame...</b> and pick the integrated image or a registered
+          sub of the same size. Tick <b>Remember</b> to keep the key on your PC for next time.</li>
+      </ul></li>
+    <li><b>Observation dates and site (UTC).</b> These fill in automatically when the files record them (XISF masters
+      from PixInsight/WBPP do). Otherwise the date fields are outlined in red: enter the date range the subs were taken
+      in, plus your latitude, longitude (east positive) and elevation. The site is remembered on your PC. It is never
+      written into saved overlay files.</li>
+    <li>Click <b>Classify trails</b>. About 200 trails take under 10 seconds.</li>
+  </ol>
+  <figure><img src="img/app_classify.jpg?v=1" alt="The Classify tab: M42 trails coloured by orbit family on the autostretched masters, a polar plot of trail angles and the results table">
+    <figcaption>180 trail segments from the M42 masters, coloured by family on the autostretched image. The polar
+      plot shows each trail's angle with the predicted bands shaded. (Site fields hidden for this screenshot.)</figcaption></figure>
+
+  <h3>What you get</h3>
+  <ul>
+    <li><b>Trail map</b>: every trail in its class colour. Click a row in the table to highlight that trail. Before
+      classifying, the trails are shown in grey.</li>
+    <li><b>Polar plot</b>: each trail's angle drawn through the centre, north up and east left like the sky. Shaded
+      wedges are the angles each family predicts for your field and dates.</li>
+    <li><b>Table</b>: for each trail, the filter, the angle, the <b>most likely</b> family, the other families that
+      <b>also fit</b>, and which low-orbit inclinations (at 550 km) would match it.</li>
+    <li><b>Export CSV...</b>: the full table with RA/Dec and the trail position in pixels.</li>
+  </ul>
+
+  <h3>Orbit families</h3>
+  <table>
+    <tr><th>Family</th><th>Altitude</th><th>Inclination</th></tr>
+    <tr><td>Starlink 53°</td><td>540 to 560 km</td><td>53.0°, 53.2°</td></tr>
+    <tr><td>Starlink 43°</td><td>525 to 560 km</td><td>43°</td></tr>
+    <tr><td>Starlink 70°</td><td>570 km</td><td>70°</td></tr>
+    <tr><td>Starlink polar</td><td>560 km</td><td>97.6°</td></tr>
+    <tr><td>OneWeb</td><td>1200 km</td><td>87.9°</td></tr>
+    <tr><td>Amazon Kuiper</td><td>590 to 630 km</td><td>33°, 42°, 51.9°</td></tr>
+    <tr><td>Qianfan (G60)</td><td>1066 km</td><td>89°</td></tr>
+    <tr><td>Sun-synchronous / polar</td><td>500 to 850 km</td><td>97.4° to 98.8°</td></tr>
+    <tr><td>Space stations (ISS, Tiangong)</td><td>400 to 420 km</td><td>51.6°, 41.5°</td></tr>
+    <tr><td>GNSS (GPS, Galileo, GLONASS, BeiDou)</td><td>19,100 to 23,200 km</td><td>55° to 64.8°</td></tr>
+    <tr><td>Geostationary (station-kept)</td><td>35,786 km</td><td>0° to 1°</td></tr>
+    <tr><td>Inclined GSO (drifting)</td><td>35,786 km</td><td>1.5° to 15°</td></tr>
+  </table>
+  <p>When several families fit a trail equally well, the most likely one is picked by how many objects each family
+    has in orbit (so Starlink 53° beats the ISS when both fit). Every other fitting family is listed next to it.</p>
+
+  <h3>Example: M42</h3>
+  <p>On the M42 masters (R, G, B; 12 Sep to 23 Oct 2026), 180 trail segments were classified:</p>
+  <table>
+    <tr><th>Family</th><th>Trails</th></tr>
+    <tr><td>Inclined GSO (drifting)</td><td>47</td></tr>
+    <tr><td>Geostationary (station-kept)</td><td>33</td></tr>
+    <tr><td>Sun-synchronous / polar</td><td>33</td></tr>
+    <tr><td>Starlink 53°</td><td>30</td></tr>
+    <tr><td>Starlink 43°</td><td>15</td></tr>
+    <tr><td>Amazon Kuiper</td><td>12</td></tr>
+    <tr><td>Starlink 70°</td><td>6</td></tr>
+    <tr><td>Unclassified</td><td>4</td></tr>
+  </table>
+  <p>M42 sits at declination −5.3°, where the geostationary belt crosses the sky as seen from mid-northern latitudes.
+    The bundle of parallel trails running east to west (27 trails at a position angle of 89.1° to 90.0°) is
+    geostationary satellites. The same classification was obtained with the PixInsight plate solution and with an
+    astrometry.net solution: 180 of 180 trails matched, with angles within 0.31°.</p>
+
+  <h3>Limits</h3>
+  <ul>
+    <li>Families with nearly the same inclination predict nearly the same angle and can't be told apart by angle
+      alone. The near-polar families (OneWeb, Qianfan, sun-synchronous, Starlink polar) are the main case. The table
+      lists all of them.</li>
+    <li>Near east to west, drifting geostationary objects and low-orbit objects at about 29° to 31° (rocket bodies and
+      debris from Cape Canaveral launches) can produce the same angle. The inclination column shows the low-orbit
+      alternative.</li>
+    <li>Orbits are treated as circular. Objects in strongly elliptical orbits (e.g. transfer orbits) may come out as
+      unclassified.</li>
+    <li><b>Match tolerance</b> (default 2°) sets how close a trail must be to a predicted angle. Trail angles are
+      measured to about 0.1°.</li>
+  </ul>
+
+  <h3>Overlay the classified trails on your image</h3>
+  <p>In step 3, use <b>Overlay on image</b>:</p>
+  <ul>
+    <li><b>Image file...</b> shows the trails on your finished image. <b>Autostretched masters</b> builds a quick
+      colour (R/G/B), SHO/HOO or mono image from the masters when you don't have one yet.</li>
+    <li>The trails are added in their class colours (Linear Dodge (Add)) and lined up automatically, the same way as
+      step 2. Set the <b>Opacity</b> and click <b>Save image with classified trails...</b> (16-bit TIFF, 16-bit PNG
+      or JPG).</li>
+  </ul>
+  <p>The class-coloured trails are also offered in step 2 as <b>Classified trails, coloured by class</b>. Use that when
+    the image needs manual alignment (rotation, mirroring, offset, scale).</p>
+  <figure><img src="img/app_classify_nosolution.jpg?v=1" alt="The Classify tab for a rejection map with no plate solution: the astrometry.net key field and the date fields outlined in red">
+    <figcaption>A rejection map with no plate solution and no dates: the astrometry.net key field appears, the date
+      fields are outlined in red, and the trails are shown in grey until you classify.</figcaption></figure>
 </section>
 
 <section id="overlay">
@@ -238,12 +354,18 @@
   <table>
     <tr><th style="width:34%">Situation</th><th>What to do</th></tr>
     <tr><td>“Windows protected your PC”</td><td>The app isn't code-signed. Click <b>More info → Run anyway</b>.</td></tr>
+    <tr><td>The exe won't start: “Failed to start embedded python interpreter” / “Failed to import encodings module”</td><td>The single exe couldn't unpack itself into your temp folder (usually antivirus or low disk space on C:). Download <code>SatelliteRejectionOverlay-folder.zip</code> from the same <a href="https://github.com/naveenravindar/satellite-rejection-overlay/releases/latest">release</a>, right-click it, <b>Extract All</b>, and run <code>SatelliteRejectionOverlay.exe</code> inside the extracted folder. It doesn't unpack anything at start-up. Keep the exe next to its <code>_internal</code> folder.</td></tr>
     <tr><td>“…is 6000x4000, but … is 6248x4176”</td><td>The inputs aren't the same size. Use maps or masters registered to the same reference, uncropped.</td></tr>
     <tr><td>“no embedded high-rejection map found”</td><td>That master was integrated without rejection maps. Re-integrate with rejection maps enabled, or untick <i>Inputs are masters</i> and load the rejection map file.</td></tr>
     <tr><td>Trails from one filter look dimmer</td><td>Expected. A trail's value in a rejection map is 1 ÷ (number of frames), so a stack with more frames gives fainter trails.</td></tr>
     <tr><td>A faint trail is missing</td><td>Open <b>Advanced</b> and lower the detection threshold (e.g. 2.5). Very short trails can also be kept by lowering the minimum length.</td></tr>
     <tr><td>Trails don't line up in step 2</td><td>Your image has no plate solution and was cropped off-centre, rotated or resized. Set <i>Image was</i> / <i>Mirrored</i>, then use <i>Advanced</i> offsets and scale. Or save the finished image as a plate-solved XISF for exact placement.</td></tr>
     <tr><td>Overlay doesn't line up in Photoshop</td><td>Your final image was cropped, rotated or resized after integration. Apply the same crop to the overlay first, or use step 2, which handles it for you.</td></tr>
+    <tr><td>Classify is greyed out</td><td>The image needs a plate solution. Use the one in the files, or solve with astrometry.net.</td></tr>
+    <tr><td>Date fields outlined in red</td><td>The files have no observation dates. Enter the UTC date range the subs were taken in.</td></tr>
+    <tr><td>“That file has no trail list”</td><td>The overlay was saved by an older version. Re-run step 1 with v1.2 or later.</td></tr>
+    <tr><td>astrometry.net couldn't solve it</td><td>The stack image may have too few stars (e.g. a bare rejection map). Use <b>Solve from another image of this frame...</b> with the integrated image.</td></tr>
+    <tr><td>Many trails list several families</td><td>Expected for families with similar inclinations. Check the polar plot to see which bands overlap at your field.</td></tr>
   </table>
 </section>
 
